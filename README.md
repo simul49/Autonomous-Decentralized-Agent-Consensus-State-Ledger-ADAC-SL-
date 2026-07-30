@@ -12,92 +12,207 @@
 ## Architecture
 
 ```
-┌─────────────┐     ┌──────────────┐     ┌──────────┐     ┌─────────────────┐
-│  Frontend   │────▶│   FastAPI    │────▶│  MySQL   │     │  AI Providers   │
-│  React 18   │◀────│   Backend    │◀────│ ADACSL   │     │ ┌─────────────┐ │
-│  Vite 5     │     │   :8001      │     │  :3306   │     │ │  DeepSeek   │ │
-│  :5173      │     │  WebSocket   │     │          │     │ │  Qwen       │ │
-└─────────────┘     └──────────────┘     └──────────┘     │ │  Hunyuan    │ │
-                                                          │ └─────────────┘ │
-                                                          └─────────────────┘
+                              ┌─────────────────────────────────┐
+                              │          AI Providers           │
+                              │  ┌──────────┐  ┌────────────┐  │
+                              │  │ DeepSeek │  │   Qwen     │  │
+                              │  │  (Alpha) │  │  (Beta)    │  │
+                              │  └────┬─────┘  └─────┬──────┘  │
+                              │       └──────┬───────┘         │
+                              │              │                 │
+                              │     ┌────────▼────────┐        │
+                              │     │    Hunyuan       │        │
+                              │     │   (Auditor)      │        │
+                              │     └────────┬─────────┘        │
+                              └──────────────┼──────────────────┘
+                                             │
+                  ┌──────────────────────────┼──────────────────────────┐
+                  │                          │                          │
+        ┌─────────▼──────────┐    ┌──────────▼─────────┐    ┌──────────▼─────────┐
+        │     Frontend       │◀──▶│   FastAPI Backend   │◀──▶│       MySQL         │
+        │    React 18        │ WS │      :8001          │    │     ADACSL :3306    │
+        │    Vite 5 :5173    │    │                     │    │                     │
+        │  ┌──────────────┐  │    │  ┌───────────────┐  │    │  ┌───────────────┐  │
+        │  │  Dashboard   │  │    │  │  /api/block   │  │    │  │  workflows    │  │
+        │  │  Merkle DAG   │  │    │  │  /api/audit   │  │    │  │  merkle_block │  │
+        │  │  Audit Report │  │    │  │  /api/workflow│  │    │  │  audit_report │  │
+        │  └──────────────┘  │    │  └───────────────┘  │    │  └───────────────┘  │
+        └────────────────────┘    └──────────────────────┘    └────────────────────┘
 ```
+
+---
 
 ## How It Works
 
-### Consensus Pipeline (4-Stage Execution)
+### Consensus Pipeline — 4-Stage Execution Flow
 
-| Stage | Description |
-|-------|-------------|
-| **1. State Ingestion** | Captures task input, SHA-256 hashes current state, links to parent block |
-| **2. Dual-Execution** | Two independent AI workers (DeepSeek + Qwen) execute the same task in parallel |
-| **3. Byzantine Audit** | Third AI (Hunyuan) compares outputs using Jaccard similarity + semantic distance |
-| **4. Consensus & Commit** | Score = 40% audit + 60% structural match; ≥0.80 threshold commits to Merkle-DAG |
+```
+  User Task
+     │
+     ▼
+╔══════════════════════════════════════════╗
+║           STAGE 1: INGESTION             ║
+║  • Capture task input                    ║
+║  • SHA-256 hash current state            ║
+║  • Link to parent block (prev_hash)      ║
+╚════════════════╤═════════════════════════╝
+                 │
+                 ▼
+╔══════════════════════════════════════════╗
+║        STAGE 2: DUAL EXECUTION           ║
+║                                          ║
+║   ┌──────────────┐   ┌──────────────┐    ║
+║   │  Worker α     │   │  Worker β    │    ║
+║   │  DeepSeek     │   │  Qwen        │    ║
+║   │  (primary)    │   │  (secondary) │    ║
+║   └──────┬───────┘   └──────┬───────┘    ║
+║          │                  │            ║
+║          ▼                  ▼            ║
+║      Output A           Output B         ║
+╚════════════════╤═════════════════════════╝
+                 │
+        ┌────────┴────────┐
+        ▼                 ▼
+╔══════════════════════════════════════════╗
+║       STAGE 3: BYZANTINE AUDIT           ║
+║                                          ║
+║   ┌───────────────────────────────────┐  ║
+║   │  Hunyuan Auditor compares:        │  ║
+║   │  • Jaccard Similarity (text)      │  ║
+║   │  • Semantic Distance (meaning)    │  ║
+║   │     ↓                             │  ║
+║   │  Verdict: PASSED / FAULT / INC    │  ║
+║   └───────────────────────────────────┘  ║
+╚════════════════╤═════════════════════════╝
+                 │
+                 ▼
+╔══════════════════════════════════════════╗
+║      STAGE 4: CONSENSUS & COMMIT         ║
+║                                          ║
+║   Score = 0.4×(Audit) + 0.6×(Structure)  ║
+║                                          ║
+║        ┌─────────── Threshold ───────┐   ║
+║        │                            │   ║
+║     ≥ 0.80                      < 0.80  ║
+║        │                            │   ║
+║        ▼                            ▼   ║
+║   ✅ COMMIT                     ❌ ROLL  ║
+║   Block written               Block     ║
+║   to Merkle-DAG               purged     ║
+╚══════════════════════════════════════════╝
+```
+
+### Merkle-DAG Chain Structure
+
+```
+     Block #0                   Block #1                   Block #2
+  ┌──────────────┐          ┌──────────────┐          ┌──────────────┐
+  │ prev: null   │◀─────────│ prev: H0     │◀─────────│ prev: H1     │
+  │ index: 0     │          │ index: 1     │          │ index: 2     │
+  │ state: {...} │          │ state: {...} │          │ state: {...} │
+  │ meta: {...}  │          │ meta: {...}  │          │ meta: {...}  │
+  └──────┬───────┘          └──────┬───────┘          └──────┬───────┘
+         │                         │                         │
+    SHA-256                   SHA-256                   SHA-256
+         │                         │                         │
+         ▼                         ▼                         ▼
+  ┌──────────────┐          ┌──────────────┐          ┌──────────────┐
+  │ H0 = hash()  │          │ H1 = hash()  │          │ H2 = hash()  │
+  └──────────────┘          └──────────────┘          └──────────────┘
+         │                         │                         │
+         └─────────────────────────┼─────────────────────────┘
+                                   │
+                        Chain Integrity = H0 → H1 → H2 verified
+                        Tamper-Proof: alter any block ⇒ chain breaks
+```
 
 ### Key Features
 
-- **Merkle-DAG Ledger** — SHA-256 chained blocks are tamper-evident; modifying any block breaks the chain
-- **Byzantine Fault Tolerance** — Dual independent execution prevents single-agent collusion
-- **AI Auditor** — Automatic detection of divergent or malicious outputs
-- **Deterministic Rollback** — Bad consensus blocks are purged, not just ignored
-- **Chain Validation** — Full recalculation of all hashes to verify zero tampering
-- **Real-time WebSocket** — Live execution events broadcast to frontend
-- **REST API** — Full CRUD for workflows, blocks, and audit reports
+| Icon | Feature | Description |
+|:----:|---------|-------------|
+| 🔗 | **Merkle-DAG Ledger** | SHA-256 chained blocks — modify any block and the entire chain becomes invalid |
+| ⚔️ | **Byzantine Fault Tolerance** | Dual independent AI execution prevents single-agent manipulation |
+| 🔍 | **AI Auditor** | Third model compares outputs via Jaccard + semantic analysis |
+| ↩️ | **Deterministic Rollback** | Failed consensus blocks are purged, not hidden |
+| ✓ | **Chain Validation** | Full hash recalculation verifies zero tampering at any point |
+| 📡 | **Real-time WebSocket** | Live execution events streamed to frontend |
+| 🌐 | **REST API** | Full CRUD for workflows, blocks, and audit reports |
+
+---
 
 ## Project Structure
 
 ```
+.
 ├── backend/
-│   ├── main.py                 # FastAPI application entry
-│   ├── config.py               # Environment & AI provider configuration
-│   ├── database.py             # SQLAlchemy MySQL connection
-│   ├── models.py               # ORM models (Workflow, MerkleBlock, AuditReport)
-│   ├── schemas.py              # Pydantic request/response schemas
-│   ├── requirements.txt        # Python dependencies
+│   ├── main.py                     # FastAPI entry point
+│   ├── config.py                   # Env & AI provider config
+│   ├── database.py                 # SQLAlchemy MySQL session
+│   ├── models.py                   # ORM: Workflow, MerkleBlock, AuditReport
+│   ├── schemas.py                  # Pydantic request/response schemas
+│   ├── requirements.txt            # Python dependencies
 │   ├── routers/
-│   │   └── workflows.py        # API routes + WebSocket manager
+│   │   └── workflows.py            # REST routes + WebSocket manager
 │   └── services/
-│       ├── auditor.py          # Byzantine fault auditor (Jaccard + AI semantic)
-│       ├── consensus.py        # Consensus scoring engine
-│       ├── executor.py         # Parallel dual-AI worker dispatcher
-│       └── ai_providers.py     # DeepSeek / Qwen / Hunyuan clients
+│       ├── execution.py            # Parallel dual-AI dispatcher
+│       ├── audit.py                # Byzantine fault auditor
+│       ├── consensus.py            # Score engine (40/60 formula)
+│       └── hashing.py              # SHA-256 Merkle hash builder
+│
 ├── frontend/
-│   ├── src/
-│   │   ├── App.jsx             # React Router with sidebar navigation
-│   │   ├── main.jsx            # Entry point
-│   │   ├── index.css           # Dark glassmorphism theme
-│   │   ├── stores/
-│   │   │   └── appStore.js     # Zustand global state
-│   │   ├── utils/
-│   │   │   └── api.js          # API client (fetch + WebSocket)
-│   │   └── components/
-│   │       ├── Dashboard.jsx   # Stats, workflow list, consensus gauge
-│   │       ├── Sidebar.jsx     # Navigation with mobile hamburger
-│   │       ├── WorkflowView.jsx # Workflow detail (execute, rollback, validate)
-│   │       ├── BlocksPage.jsx  # Global Merkle DAG block ledger
-│   │       ├── AuditsPage.jsx  # Byzantine audit reports with filtering
-│   │       ├── ScoreGauge.jsx  # SVG consensus ring gauge
-│   │       └── ToastContainer.jsx # Notification toasts
+│   ├── index.html
 │   ├── package.json
-│   └── vite.config.js
+│   ├── vite.config.js
+│   └── src/
+│       ├── main.jsx                # React entry
+│       ├── App.jsx                 # Router + layout
+│       ├── index.css               # Dark glassmorphism theme
+│       ├── stores/
+│       │   └── appStore.js         # Zustand state
+│       ├── utils/
+│       │   └── api.js              # Fetch + WebSocket client
+│       └── components/
+│           ├── Dashboard.jsx       # Stats, workflows, quick actions
+│           ├── Sidebar.jsx         # Responsive nav + mobile hamburger
+│           ├── WorkflowView.jsx    # Execute, rollback, validate chain
+│           ├── BlocksPage.jsx      # Global Merkle DAG block explorer
+│           ├── AuditsPage.jsx      # Byzantine reports + verdict filter
+│           ├── ScoreGauge.jsx      # SVG consensus ring gauge
+│           └── ToastContainer.jsx  # Real-time notifications
+│
 └── README.md
 ```
 
+---
+
 ## API Endpoints
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/api/dashboard` | Summary stats (agents, workflows, consensus) |
-| `GET` | `/api/workflows` | List all workflows |
-| `POST` | `/api/workflows` | Create new workflow |
-| `GET` | `/api/workflows/:id` | Get workflow detail |
-| `DELETE` | `/api/workflows/:id` | Delete workflow |
-| `POST` | `/api/workflows/:id/execute` | Execute consensus pipeline |
-| `GET` | `/api/workflows/:id/blocks` | Get Merkle blocks for workflow |
-| `POST` | `/api/workflows/:id/rollback` | Rollback to specific block |
-| `GET` | `/api/workflows/:id/validate` | Validate chain integrity |
-| `GET` | `/api/blocks` | All Merkle blocks across workflows |
-| `GET` | `/api/audits` | All Byzantine audit reports |
-| `WS` | `/ws` | Real-time execution events |
+```
+     ┌─────────────────────────────────────────────────────────┐
+     │                     REST API (:8001)                     │
+     ├──────────┬──────────────────────┬───────────────────────┤
+     │ Method   │ Endpoint             │ Description           │
+     ├──────────┼──────────────────────┼───────────────────────┤
+     │   GET    │ /api/dashboard       │ Aggregate stats       │
+     │   GET    │ /api/workflows       │ List all workflows    │
+     │  POST    │ /api/workflows       │ Create workflow       │
+     │   GET    │ /api/workflows/:id   │ Workflow detail       │
+     │ DELETE   │ /api/workflows/:id   │ Delete workflow       │
+     │  POST    │ /api/workflows/:id/  │ Execute pipeline      │
+     │          │      execute         │                       │
+     │   GET    │ /api/workflows/:id/  │ Workflow blocks       │
+     │          │      blocks          │                       │
+     │  POST    │ /api/workflows/:id/  │ Deterministic undo    │
+     │          │      rollback        │                       │
+     │   GET    │ /api/workflows/:id/  │ Verify chain hashes   │
+     │          │      validate        │                       │
+     │   GET    │ /api/blocks          │ All blocks (global)   │
+     │   GET    │ /api/audits          │ All audit reports     │
+     │   WS     │ /ws                  │ Live execution events │
+     └──────────┴──────────────────────┴───────────────────────┘
+```
+
+---
 
 ## Getting Started
 
@@ -148,7 +263,44 @@ npm run dev
 
 ### 5. Open
 
-Navigate to `http://localhost:5173` and create your first workflow.
+```
+http://localhost:5173
+```
+
+Create a workflow, execute tasks, and watch the consensus pipeline in action.
+
+---
+
+## Consensus Scoring
+
+```
+                    ┌──────────────────────────────────────┐
+                    │          CONSENSUS FORMULA            │
+                    │                                      │
+                    │  Score = 0.4 × AI_Audit_Rating       │
+                    │        + 0.6 × Jaccard_Overlap       │
+                    │                                      │
+                    │  ════════════════════════════════════ │
+                    │                                      │
+                    │      0.0 ──────────────── 1.0        │
+                    │                ▲                     │
+                    │         Threshold = 0.80             │
+                    │                                      │
+                    │   ┌─────────┐         ┌─────────┐    │
+                    │   │ ≥ 0.80  │         │ < 0.80  │    │
+                    │   │ COMMIT  │         │ ROLLBACK│    │
+                    │   │   ✅    │         │   ❌    │    │
+                    │   └─────────┘         └─────────┘    │
+                    └──────────────────────────────────────┘
+```
+
+| Component | Weight | Meaning |
+|-----------|:------:|---------|
+| AI Audit Score | 40% | Hunyuan compares output semantics |
+| Structural Match | 60% | Jaccard text similarity of outputs |
+| **Threshold** | **0.80** | Cross = commit. Fall short = rollback |
+
+---
 
 ## Tech Stack
 
@@ -158,21 +310,9 @@ Navigate to `http://localhost:5173` and create your first workflow.
 | **Backend** | Python 3, FastAPI, Uvicorn, WebSockets, Pydantic |
 | **Database** | MySQL 8, SQLAlchemy ORM |
 | **AI** | DeepSeek, Qwen, Hunyuan (OpenAI-compatible API) |
-| **Cryptography** | SHA-256 hashing, Merkle-DAG chain structure |
+| **Crypto** | SHA-256 hashing, Merkle-DAG chain |
 
-## Consensus Scoring
-
-```
-Consensus Score = (0.4 × Audit Score) + (0.6 × Structural Match)
-
-Where:
-  Audit Score    = AI semantic comparison of dual outputs
-  Structural Match = Jaccard similarity of text outputs
-  Threshold       = 0.80 (configurable)
-```
-
-- **≥ 0.80**: Block committed to Merkle-DAG
-- **< 0.80**: Block rolled back (Byzantine fault or inconclusive)
+---
 
 ## License
 
