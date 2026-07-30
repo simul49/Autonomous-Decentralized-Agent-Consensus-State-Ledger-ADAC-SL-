@@ -1,0 +1,44 @@
+# Dependencies
+node_modules/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# IDE / Editor
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Vite / Frontend
+frontend/dist/
+frontend/build/
+*.map
+
+# Python
+backend/__pycache__/
+backend/**/__pycache__/
+*.pyc
+
+# PRD & Documentation
+ADAC_SL_Consensus_Ledger_PRD.md
+
+# Memory / Caches
+.codebuddy/
+
+# Logs
+*.log
